@@ -7,7 +7,7 @@ import os
 
 parser = argparse.ArgumentParser(description="Process gaps for O3a / O3b runs")
 
-parser.add_argument("--run", choices=["O3a", "O3b", "O4a"], required=True, help="Observing run (O3a or O3b or O4a)")
+parser.add_argument("--run", choices=["O3a", "O3b", "O4a", "O4b", "O4c"], required=True, help="Observing run (O3a, O3b, O4a, O4b or O4c)")
 parser.add_argument("--ifo", choices=["L1", "H1", "V1"], default="L1", help="Interferometer (default: L1)")
 parser.add_argument("--work_dir", default="/home/melissa.lopez/gwpy-experiments/condor_clean/")
 args = parser.parse_args()
@@ -15,10 +15,7 @@ args = parser.parse_args()
 cut.directory_exists(os.path.join(args.work_dir, f'{str(args.run)}_{str(args.ifo)}'))
 
 start, end = utils.get_segment(args.run)
-if args.run == 'O4a':
-    hoft_channel = f'{args.ifo}:GDS-CALIB_STRAIN_CLEAN'
-else:
-    hoft_channel = f'{args.ifo}:GDS-CALIB_STRAIN'
+hoft_channel = utils.omicron_channel(args.run, args.ifo)
 lower_bound, upper_bound = 7, 30
 
 stime = time.time()

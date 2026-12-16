@@ -15,13 +15,15 @@ cfg.read("workflow.ini")
 python = cfg["GLOBAL"]["python"]
 work_dir = cfg["GLOBAL"]["work_dir"]
 repo_dir = cfg["GLOBAL"]["repo_dir"]
-run = cfg["GLOBAL"]["run"].replace("'","")
+# the run can be given on the command line (python make_dag.py O3b), else workflow.ini's
+run = sys.argv[1] if len(sys.argv) > 1 else cfg["GLOBAL"]["run"].replace("'","")
 ifo = cfg["GLOBAL"]["ifo"].replace("'","")
 
 condor_dir = cfg["CONDOR"]["condor_dir"]
-log_dir = cfg["CONDOR"]["log_dir"]
+log_dir = os.path.join(cfg["CONDOR"]["log_dir"], f'{run}_{ifo}') + '/'  # one folder per run: the jobs' names repeat
 
 cut.directory_exists(condor_dir)
+cut.directory_exists(cfg["CONDOR"]["log_dir"])
 cut.directory_exists(log_dir)
     
 accounting_group = cfg["CONDOR"]["accounting_group"]
@@ -29,7 +31,7 @@ mem = cfg.getint("CONDOR", "request_memory")
 disk = cfg.getint("CONDOR", "request_disk")
 
 dag_lines, vars_lines = [], []
-dag_file = f"{work_dir}/main.dag"
+dag_file = f"{work_dir}/main_{run}_{ifo}.dag"  # one DAG per run, so several can run at once
 
 # # -----------------------
 # # TRAINING SUBDAG
@@ -39,16 +41,18 @@ kwargs = {"work_dir": "work_dir", "run": "run", "ifo": "ifo"} # to generate sh a
 kwargs_dag = {"work_dir": work_dir, "run": run, "ifo":ifo} # to generate dag
 args_sh, args_sub = cut.python_args(kwargs), cut.sub_args(kwargs)
 
-items_gaps = [1] # there is just one job
-name = cut.create_sh(gaps['script'], repo_dir=repo_dir, arguments=args_sh, work_dir=work_dir)
-cut.create_sub(gaps['script'], args_sub, log_dir, accounting_group, mem, disk, work_dir, repo_dir, name)
-cut.create_dag_file(gaps['script'], dag_file, items_gaps, kwargs_dag, work_dir, j=1, name=name, mode='w') # appending lines
+# The number of statistics jobs depends on the gaps, so they must exist before the DAG is written: run get_gaps.py
+# first (it reads the run's production Omicron triggers). They do not depend on the strain channel, so v2 reuses them.
+np_file_name = os.path.join(work_dir, f'{run}_{ifo}', f'cleangaps_{run}_{ifo}.npy')
+if not os.path.exists(np_file_name):
+    sys.exit(f'No gaps for {run} {ifo} ({np_file_name}): run first\n'
+             f'  python {repo_dir}{gaps["script"]} --run {run} --ifo {ifo} --work_dir {work_dir}')
+open(dag_file, 'w').close()  # a new DAG file, written below
 
 # # -----------------------
 # # STATS SUBDAG
 # # -----------------------
 
-np_file_name = os.path.join(work_dir, f'{run}_{ifo}', f'cleangaps_{run}_{ifo}.npy')
 np_file = np.load(np_file_name)
 
 stats = cfg['STATS']
@@ -62,17 +66,11 @@ args_sh, args_sub = cut.python_args(kwargs), cut.sub_args(kwargs)
 items_stats = np.arange(jobs)
 print(items_stats)
 name = cut.create_sh(stats['script'], repo_dir=repo_dir, arguments=args_sh, work_dir=work_dir)
-cut.create_sub(stats['script'], args_sub, log_dir, accounting_group, mem, disk, work_dir, repo_dir, name)
+# the .sub is shared by every run's DAG: its log folder comes from each node's VARS, not from this run
+sub_log_dir = os.path.join(cfg['CONDOR']['log_dir'], '$(run)_$(ifo)') + '/'
+cut.create_sub(stats['script'], args_sub, sub_log_dir, accounting_group, mem, disk, work_dir, repo_dir, name)
 cut.create_dag_file(stats['script'], dag_file, items_stats, kwargs_dag, work_dir, j=1, name=name, mode='a') # appending lines
 
-# # -----------------------
-# # Dependencies
-# # -----------------------
-
-parent_nodes = [gaps['script'].split('/')[1][:4].upper()]
-child_nodes = [f"{stats['script'].split('/')[1][:4].upper()}{i}" for i in range(len(items_stats))]
-
-cut.dependencies(parent_nodes, child_nodes, dag_file, 'a') # appending lines
 
 # All done
 print('condor_submit_dag', dag_file)

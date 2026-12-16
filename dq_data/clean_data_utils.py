@@ -11,6 +11,10 @@ import argparse
 import h5py
 import time
 
+# Version of the clean-gap products: v2 = p-values on the strain frames on disk (O3: 60 Hz-subtracted C01; O4: the
+# analysis-ready C00 frames), instead of NDS2, and O4b and O4c added. Files of v2 carry this tag so they never mix with the earlier ones.
+TAG = 'v2'
+
 
 def read_tables(start, end, hoft_channel):
     """
@@ -60,6 +64,31 @@ def find_gaps(starts, ends, lower_bound, upper_bound):
     return np.column_stack((gap_starts[valid_mask], gap_ends[valid_mask]))
 
 
+def omicron_channel(run, ifo):
+    """
+    Return the strain channel of the production Omicron triggers for a run.
+    """
+    if run.startswith('O4'):
+        return f'{ifo}:GDS-CALIB_STRAIN_CLEAN'
+    return f'{ifo}:GDS-CALIB_STRAIN'
+
+
+def read_strain(run, ifo, start, end):
+    """
+    Read the calibrated strain between start and end.
+
+    Both from the frames on disk (/ceph at the sites), found with datafind: no NDS2 and no token.
+    O3: the 60 Hz-subtracted C01 frames (NDS2 does not serve that channel, and these frames store the time unit,
+    unlike the plain C01 ones). O4: the analysis-ready (_AR) frames, whose channels end in _AR; the same cleaned
+    strain as GDS-CALIB_STRAIN_CLEAN from NDS2.
+    """
+    if run in ('O3a', 'O3b'):
+        channel, frametype = f'{ifo}:DCS-CALIB_STRAIN_CLEAN_SUB60HZ_C01', f'{ifo}_HOFT_CLEAN_SUB60HZ_C01'
+    else:
+        channel, frametype = f'{ifo}:GDS-CALIB_STRAIN_CLEAN_AR', f'{ifo}_HOFT_C00_AR'
+    return TimeSeries.get(channel, start, end, frametype=frametype, verbose=True)
+
+
 def get_segment(run):
     """
     Return (start, end) GPS times for O3a or O3b.
@@ -74,8 +103,14 @@ def get_segment(run):
     elif run == "O4a":
         start = 1368195220
         end   = 1389456018
+    elif run == "O4b":
+        start = 1396796418
+        end   = 1422118818
+    elif run == "O4c":
+        start = 1422118818
+        end   = 1447516818
     else:
-        raise ValueError("run must be 'O3a' or 'O3b'")
+        raise ValueError("run must be 'O3a', 'O3b', 'O4a', 'O4b' or 'O4c'")
 
     return start, end
 
@@ -162,11 +197,7 @@ def process_gaps(ifo, run, gaps, scratch=2, plot=True):
 
         # Fetch and whiten data
         try:
-            if run == 'O3a' or run == 'O3b':
-                channel = f'{ifo}:DCS-CALIB_STRAIN_C01'
-            else:
-                channel = f'{ifo}:GDS-CALIB_STRAIN_CLEAN'
-            data = TimeSeries.fetch(channel, start, end, verbose=True)
+            data = read_strain(run, ifo, start, end)
             data = data.whiten(4, 2)
 
             # Define parameters
@@ -223,10 +254,7 @@ def main(run, ifo):
     Main execution function that orchestrates gap processing.
     """
     start, end = get_segment(run)
-    if run == 'O4a':
-        hoft_channel = f'{ifo}:GDS-CALIB_STRAIN_CLEAN'
-    else:
-        hoft_channel = f'{ifo}:GDS-CALIB_STRAIN'
+    hoft_channel = omicron_channel(run, ifo)
     lower_bound, upper_bound = 7, 30
 
     stime = time.time()
@@ -254,13 +282,13 @@ def main(run, ifo):
     # Filter df2 to get only matching rows
     DQ_gaps = gaps[mask]
 
-    DQ_gaps.to_csv(f'pre_clean_segments_{run}_{ifo}_new.csv')
+    DQ_gaps.to_csv(f'pre_clean_segments_{run}_{ifo}_{TAG}.csv')
 
 # Run the script if executed directly
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Process gaps for O3a / O3b runs")
 
-    parser.add_argument("--run", choices=["O3a", "O3b", "O4a"], required=True, help="Observing run (O3a or O3b or O4a)")
+    parser.add_argument("--run", choices=["O3a", "O3b", "O4a", "O4b", "O4c"], required=True, help="Observing run (O3a, O3b, O4a, O4b or O4c)")
     parser.add_argument("--ifo", choices=["L1", "H1", "V1"], default="L1", help="Interferometer (default: L1)")
     args = parser.parse_args()
 

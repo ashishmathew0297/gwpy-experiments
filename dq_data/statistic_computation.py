@@ -9,7 +9,7 @@ import condor_utils as cut
 
 parser = argparse.ArgumentParser(description="Process gaps for O3a / O3b runs")
 
-parser.add_argument("--run", choices=["O3a", "O3b", "O4a"], required=True, help="Observing run (O3a or O3b or O4a)")
+parser.add_argument("--run", choices=["O3a", "O3b", "O4a", "O4b", "O4c"], required=True, help="Observing run (O3a, O3b, O4a, O4b or O4c)")
 parser.add_argument("--ifo", choices=["L1", "H1", "V1"], default="L1", help="Interferometer (default: L1)")
 parser.add_argument("--job", required=True, help="Job ID")
 parser.add_argument("--num_gaps", default=1000, help="Number of gaps to process in a single job")
@@ -41,4 +41,4 @@ p_values = utils.process_gaps(args.ifo, args.run, gaps_np,
 print(p_values)
 gaps_dq['p_values'] = p_values
 
-gaps_dq.to_csv(os.path.join(args.work_dir, f'{str(args.run)}_{str(args.ifo)}', f'pre_clean_segments_{args.run}_{args.ifo}_{args.job}_new.csv'))
+gaps_dq.to_csv(os.path.join(args.work_dir, f'{str(args.run)}_{str(args.ifo)}', f'pre_clean_segments_{args.run}_{args.ifo}_{args.job}_{utils.TAG}.csv'))
