@@ -33,6 +33,9 @@ def create_sh(script_name: str, repo_dir: str, arguments: str, work_dir: str) ->
     """
     lines = [
         '#!/bin/bash',
+        # the job brings no environment (no getenv): it activates the IGWN conda environment itself
+        'source /cvmfs/software.igwn.org/conda/etc/profile.d/conda.sh',
+        'conda activate igwn',
         f'cd {repo_dir}',
         (f'python3 {os.path.join(repo_dir,script_name)} {arguments}')
 
@@ -73,10 +76,6 @@ def create_sub(script_name, sub_arguments, log_directory, accounting_grp, mem, d
 
     lines = [
         'universe              = vanilla',
-        # LLO forbids getenv = true (SUBMIT_ALLOW_GETENV = false) but allows a list of variables: PATH (and the
-        # others) so that the job's python3 is the one of the environment the DAG was submitted from, and
-        # GWDATAFIND_SERVER, without which gwdatafind.find_urls cannot tell which server to ask
-        'getenv                = PATH, PYTHONPATH, LD_LIBRARY_PATH, CONDA_PREFIX, GWDATAFIND_SERVER',
         f'request_memory       = {mem}',
         f'request_disk         = {disk}',
         f'executable           = {work_dir}{name}.sh',

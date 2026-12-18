@@ -55,30 +55,32 @@ for run in runs:
 # SH AND SUB FILES, shared by every run: the run, the job and the log folder come from each node's VARS
 # -----------------------
 sub_log_dir = os.path.join(cfg['CONDOR']['log_dir'], '$(run)_$(ifo)') + '/'
+# the jobs get no environment from the submitting shell (no getenv): gwdatafind needs its server named
+job_environment = f"GWDATAFIND_SERVER={cfg['GLOBAL']['datafind_server']};"
 
 # get_gaps.py, get_dq_segments.py and merge_gaps.py take the same arguments
 gaps_script = cfg['GAPS']['script']
 gaps_kwargs = {"work_dir": "work_dir", "run": "run", "ifo": "ifo"}
 gaps_name = cut.create_sh(gaps_script, repo_dir=repo_dir, arguments=cut.python_args(gaps_kwargs), work_dir=work_dir)
-cut.create_sub(gaps_script, cut.sub_args(gaps_kwargs), sub_log_dir, accounting_group, mem, disk, work_dir, repo_dir,
+cut.create_sub(gaps_script, cut.sub_args(gaps_kwargs) + job_environment, sub_log_dir, accounting_group, mem, disk, work_dir, repo_dir,
                gaps_name)
 
 dq_script = cfg['DQ']['script']
 dq_kwargs = {"work_dir": "work_dir", "run": "run", "ifo": "ifo"}
 dq_name = cut.create_sh(dq_script, repo_dir=repo_dir, arguments=cut.python_args(dq_kwargs), work_dir=work_dir)
-cut.create_sub(dq_script, cut.sub_args(dq_kwargs), sub_log_dir, accounting_group, mem, disk, work_dir, repo_dir,
+cut.create_sub(dq_script, cut.sub_args(dq_kwargs) + job_environment, sub_log_dir, accounting_group, mem, disk, work_dir, repo_dir,
                dq_name)
 
 merge_script = cfg['MERGE']['script']
 merge_name = cut.create_sh(merge_script, repo_dir=repo_dir, arguments=cut.python_args(gaps_kwargs), work_dir=work_dir)
-cut.create_sub(merge_script, cut.sub_args(gaps_kwargs), sub_log_dir, accounting_group, mem, disk, work_dir, repo_dir,
+cut.create_sub(merge_script, cut.sub_args(gaps_kwargs) + job_environment, sub_log_dir, accounting_group, mem, disk, work_dir, repo_dir,
                merge_name)
 
 stats_script = cfg['STATS']['script']
 stats_kwargs = {"work_dir": "work_dir", "run": "run", "ifo": "ifo", "job": "job", "num_jobs": "num_jobs"}
 stats_name = cut.create_sh(stats_script, repo_dir=repo_dir, arguments=cut.python_args(stats_kwargs),
                            work_dir=work_dir)
-cut.create_sub(stats_script, cut.sub_args(stats_kwargs), sub_log_dir, accounting_group, mem, disk, work_dir,
+cut.create_sub(stats_script, cut.sub_args(stats_kwargs) + job_environment, sub_log_dir, accounting_group, mem, disk, work_dir,
                repo_dir, stats_name)
 
 # -----------------------
