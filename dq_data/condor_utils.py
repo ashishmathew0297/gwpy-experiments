@@ -79,8 +79,10 @@ def create_sub(script_name, sub_arguments, log_directory, accounting_grp, mem, d
         f'request_memory       = {mem}',
         f'request_disk         = {disk}',
         f'executable           = {work_dir}{name}.sh',
+        # HTCondor writes the token of service <name> to .condor_creds/<name>.use: scitokens.use here (it was
+        # igwn.use, a file that does not exist); read_strain downloads with it when the frames are not on disk
         'use_oauth_services    = scitokens',
-        (f'environment         = {sub_arguments} BEARER_TOKEN_FILE=$$(CondorScratchDir)/.condor_creds/igwn.use'),
+        (f'environment         = {sub_arguments} BEARER_TOKEN_FILE=$$(CondorScratchDir)/.condor_creds/scitokens.use'),
         f'output               = {log_directory}{name[:4]}_$(PID).out', # make the out and error files unique
         f'error                = {log_directory}{name[:4]}_$(PID).err', # following same convention as DAG
         f'log                   = {log_directory}/CreateJobs.log',

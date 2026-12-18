@@ -1,5 +1,10 @@
+import os
+import tempfile
+from urllib.parse import urlparse
+from gwdatafind import find_urls
 from gwtrigfind import find_trigger_files
 from gwpy.timeseries import TimeSeries
+from igwn_auth_utils.requests import get as authorised_get
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib import colormaps
@@ -73,11 +78,55 @@ def omicron_channel(run, ifo):
     return f'{ifo}:GDS-CALIB_STRAIN'
 
 
+# Frames this job downloaded over HTTPS: datafind URL -> path in the job's scratch directory
+_downloaded_frames = {}
+
+
+def frames_on_disk(ifo, frametype, start, end):
+    """
+    Return the paths of the frames covering start-end if this machine sees all of them (/ceph), else None.
+    """
+    urls = find_urls(ifo[0], frametype, int(np.floor(start)), int(np.ceil(end)), urltype='file')
+    paths = [urlparse(url).path for url in urls]
+    if paths and all(os.path.exists(path) for path in paths):
+        return paths
+    return None
+
+
+def download_frames(ifo, frametype, start, end):
+    """
+    Download the frames covering start-end over HTTPS with the job's SciToken (found by igwn_auth_utils through
+    BEARER_TOKEN_FILE) into the job's scratch directory, and return their paths.
+
+    A job's gaps come in time order, so a frame no later gap needs is deleted: the scratch disk holds one or two
+    frames at a time.
+    """
+    urls = find_urls(ifo[0], frametype, int(np.floor(start)), int(np.ceil(end)), urltype='https')
+    if not urls:
+        raise ValueError(f'no {frametype} frames for {start}-{end}')
+    for url in list(_downloaded_frames):
+        if url not in urls:
+            os.remove(_downloaded_frames.pop(url))
+    scratch = os.environ.get('_CONDOR_SCRATCH_DIR', tempfile.gettempdir())
+    for url in urls:
+        if url in _downloaded_frames:
+            continue
+        path = os.path.join(scratch, os.path.basename(urlparse(url).path))
+        response = authorised_get(url, stream=True)
+        response.raise_for_status()
+        with open(path, 'wb') as frame_file:
+            for chunk in response.iter_content(chunk_size=1 << 20):
+                frame_file.write(chunk)
+        _downloaded_frames[url] = path
+    return [_downloaded_frames[url] for url in urls]
+
+
 def read_strain(run, ifo, start, end):
     """
-    Read the calibrated strain between start and end.
+    Read the calibrated strain between start and end from the frames, found with datafind (no NDS2).
 
-    Both from the frames on disk (/ceph at the sites), found with datafind: no NDS2 and no token.
+    First from disk (/ceph at the sites); if this machine does not see the frames (LLO's execute nodes do not see
+    O3's), they are downloaded over HTTPS with the job's SciToken.
     O3: the 60 Hz-subtracted C01 frames (NDS2 does not serve that channel, and these frames store the time unit,
     unlike the plain C01 ones). O4: the analysis-ready (_AR) frames, whose channels end in _AR; the same cleaned
     strain as GDS-CALIB_STRAIN_CLEAN from NDS2.
@@ -86,7 +135,11 @@ def read_strain(run, ifo, start, end):
         channel, frametype = f'{ifo}:DCS-CALIB_STRAIN_CLEAN_SUB60HZ_C01', f'{ifo}_HOFT_CLEAN_SUB60HZ_C01'
     else:
         channel, frametype = f'{ifo}:GDS-CALIB_STRAIN_CLEAN_AR', f'{ifo}_HOFT_C00_AR'
-    return TimeSeries.get(channel, start, end, frametype=frametype, verbose=True)
+    paths = frames_on_disk(ifo, frametype, start, end)
+    if paths is None:
+        print(f'{frametype} frames for {start}-{end} not on this machine: downloading them')
+        paths = download_frames(ifo, frametype, start, end)
+    return TimeSeries.read(paths, channel, start=start, end=end)
 
 
 def get_segment(run):
@@ -195,9 +248,16 @@ def process_gaps(ifo, run, gaps, scratch=2, plot=True):
         end = gaps[1, i] + scratch
         print(f"Processing gap {i+1}/{gaps.shape[1]}: Duration = {end - start} seconds")
 
-        # Fetch and whiten data
+        # A gap whose strain cannot be read gets NaN (not p = 0, which means glitchy), and the job goes on
         try:
             data = read_strain(run, ifo, start, end)
+        except Exception as error:
+            print(f"Could not read the strain: {type(error).__name__}: {error}")
+            p_values.append(np.nan)
+            continue
+
+        # Whiten data
+        try:
             data = data.whiten(4, 2)
 
             # Define parameters
