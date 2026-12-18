@@ -63,9 +63,11 @@ def get_DQ_segments(ifo, start, end, run):
 
     eventlist = getEventList('/home/melissa.lopez/gwpy-experiments/dq_data/event-versions.csv', start, end) # O1, O2, O3, O4
     # create a DQF for all confident events and a 4 minute region around them
+    # coalesce before ~: event-versions.csv lists events unsorted and some twice, so their windows overlap, and gwpy 4
+    # complements an uncoalesced list wrongly (O4a: 718 days of "no event" in a 246-day run)
     event_dqf = ~DataQualityFlag(name='GW Events',
                              known=[(start, end)],
-                             active=[(event-152, event+152) for event in eventlist])
+                             active=[(event-152, event+152) for event in eventlist]).coalesce()
     # Triple-coincidence + GW events from GWOSC
     all_dqf = event_dqf
     for flag in flags:
