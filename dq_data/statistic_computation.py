@@ -3,6 +3,7 @@ import pandas as pd
 import time
 import numpy as np
 import os
+import sys
 import clean_data_utils as utils
 import condor_utils as cut
 
@@ -11,17 +12,23 @@ parser = argparse.ArgumentParser(description="Process gaps for O3a / O3b runs")
 parser.add_argument("--run", choices=["O3a", "O3b", "O4a", "O4b", "O4c"], required=True, help="Observing run (O3a, O3b, O4a, O4b or O4c)")
 parser.add_argument("--ifo", choices=["L1", "H1", "V1"], default="L1", help="Interferometer (default: L1)")
 parser.add_argument("--job", required=True, help="Job ID")
-parser.add_argument("--num_gaps", default=1000, help="Number of gaps to process in a single job")
+parser.add_argument("--num_jobs", required=True, help="Number of statistics jobs the run's gaps are split into")
 parser.add_argument("--work_dir", default="/home/melissa.lopez/gwpy-experiments/condor_clean/")
 
 args = parser.parse_args()
 
 cut.directory_exists(os.path.join(args.work_dir, f'{str(args.run)}_{str(args.ifo)}'))
 
-job, num_gaps = int(args.job), int(args.num_gaps)
+job, num_jobs = int(args.job), int(args.num_jobs)
+out_file = os.path.join(args.work_dir, f'{args.run}_{args.ifo}', f'pre_clean_segments_{args.run}_{args.ifo}_{args.job}_{utils.TAG}.csv')
 gaps = np.load(os.path.join(args.work_dir, f'{str(args.run)}_{str(args.ifo)}',f'cleangaps_{args.run}_{args.ifo}.npy'))
-gaps_ = gaps[num_gaps * job : num_gaps * (job + 1)]
+# The run's gaps are split into num_jobs nearly equal parts, and this job takes part number job: the DAG is written
+# before get_gaps.py runs, so it fixes the number of jobs, not the number of gaps per job
+gaps_ = np.array_split(gaps, num_jobs)[job]
 gaps_ = pd.DataFrame(gaps_, columns=['start_time', 'end_time'])
+if gaps_.empty:  # more jobs than gaps: nothing to do, but an (empty) file so that the job counts as done
+    gaps_.assign(p_values=[]).to_csv(out_file)
+    sys.exit(0)
 
 # Data quality (DQ) segments, fetched once from GWOSC by get_dq_segments.py: hundreds of jobs querying GWOSC at once
 # are refused
@@ -40,4 +47,4 @@ p_values = utils.process_gaps(args.ifo, args.run, gaps_np,
 print(p_values)
 gaps_dq['p_values'] = p_values
 
-gaps_dq.to_csv(os.path.join(args.work_dir, f'{str(args.run)}_{str(args.ifo)}', f'pre_clean_segments_{args.run}_{args.ifo}_{args.job}_{utils.TAG}.csv'))
+gaps_dq.to_csv(out_file)
