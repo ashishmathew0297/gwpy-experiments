@@ -89,6 +89,14 @@ cut.create_dag_file(stats['script'], dag_file, items_stats, kwargs_dag, work_dir
 stats_nodes = [cut.node_name(stats['script'], count) for count in range(len(items_stats))]
 cut.dependencies([dq_node], stats_nodes, dag_file, mode='a')
 
+# A rolling limit on the statistics jobs, so that a run does not flood the cluster nor read the frames all at once:
+# DAGMan keeps at most max_jobs of them in the queue and submits the next when one ends
+max_jobs = cfg.getint('STATS', 'max_jobs')
+with open(dag_file, 'a') as f:
+    for node in stats_nodes:
+        f.write(f'CATEGORY {node} stats\n')
+    f.write(f'MAXJOBS stats {max_jobs}\n')
+
 
 # All done
 print('condor_submit_dag', dag_file)
