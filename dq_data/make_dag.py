@@ -47,6 +47,11 @@ np_file_name = os.path.join(work_dir, f'{run}_{ifo}', f'cleangaps_{run}_{ifo}.np
 if not os.path.exists(np_file_name):
     sys.exit(f'No gaps for {run} {ifo} ({np_file_name}): run first\n'
              f'  python {repo_dir}{gaps["script"]} --run {run} --ifo {ifo} --work_dir {work_dir}')
+# The jobs read the run's DQ segments from a file: GWOSC refuses hundreds of jobs querying it at once
+dq_file_name = os.path.join(work_dir, f'{run}_{ifo}', f'dq_segments_{run}_{ifo}.csv')
+if not os.path.exists(dq_file_name):
+    sys.exit(f'No DQ segments for {run} {ifo} ({dq_file_name}): run first\n'
+             f'  python {repo_dir}dq_data/get_dq_segments.py --run {run} --ifo {ifo} --work_dir {work_dir}')
 open(dag_file, 'w').close()  # a new DAG file, written below
 
 # # -----------------------

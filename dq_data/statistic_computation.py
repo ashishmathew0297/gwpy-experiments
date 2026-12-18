@@ -3,7 +3,6 @@ import pandas as pd
 import time
 import numpy as np
 import os
-from dq_utils import get_DQ_segments
 import clean_data_utils as utils
 import condor_utils as cut
 
@@ -24,9 +23,9 @@ gaps = np.load(os.path.join(args.work_dir, f'{str(args.run)}_{str(args.ifo)}',f'
 gaps_ = gaps[num_gaps * job : num_gaps * (job + 1)]
 gaps_ = pd.DataFrame(gaps_, columns=['start_time', 'end_time'])
 
-# Data quality (DQ) segments are also returned in pandas
-start, end = utils.get_segment(args.run)
-segments = get_DQ_segments(args.ifo, start, end, args.run)
+# Data quality (DQ) segments, fetched once from GWOSC by get_dq_segments.py: hundreds of jobs querying GWOSC at once
+# are refused
+segments = pd.read_csv(os.path.join(args.work_dir, f'{args.run}_{args.ifo}', f'dq_segments_{args.run}_{args.ifo}.csv'))
 
 # Check if each row in df2 falls within any interval in df1
 mask = gaps_.apply(lambda row: ((segments['start_time'] <= row['start_time']) & (segments['end_time'] >= row['end_time'])).any(), axis=1)
