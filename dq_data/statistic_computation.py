@@ -40,7 +40,7 @@ mask = gaps_.apply(lambda row: ((segments['start_time'] <= row['start_time']) & 
 # Filter df2 to get only matching rows
 gaps_dq = gaps_[mask]
 gaps_np = np.array([gaps_dq['start_time'], gaps_dq['end_time']])
-print(gaps_np.shape, args.num_gaps)
+print(gaps_np.shape, f"gaps inside the DQ segments, job {job} of {num_jobs}")
 p_values = utils.process_gaps(args.ifo, args.run, gaps_np,
                               scratch=2, plot=False)
 #print(gaps_dq['start_time'].values, gaps_dq['end_time'].values)
