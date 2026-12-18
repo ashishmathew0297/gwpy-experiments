@@ -129,16 +129,23 @@ def read_strain(run, ifo, start, end):
     O3's), they are downloaded over HTTPS with the job's SciToken.
     O3: the 60 Hz-subtracted C01 frames (NDS2 does not serve that channel, and these frames store the time unit,
     unlike the plain C01 ones). O4: the analysis-ready (_AR) frames, whose channels end in _AR; the same cleaned
-    strain as GDS-CALIB_STRAIN_CLEAN from NDS2.
+    strain as GDS-CALIB_STRAIN_CLEAN from NDS2. LLO's datafind has no _AR frames for parts of O4a (GPS 1370-1375e6,
+    June to August 2023), so there the plain C00 frames, which carry GDS-CALIB_STRAIN_CLEAN, are read instead.
     """
     if run in ('O3a', 'O3b'):
-        channel, frametype = f'{ifo}:DCS-CALIB_STRAIN_CLEAN_SUB60HZ_C01', f'{ifo}_HOFT_CLEAN_SUB60HZ_C01'
+        sources = [(f'{ifo}:DCS-CALIB_STRAIN_CLEAN_SUB60HZ_C01', f'{ifo}_HOFT_CLEAN_SUB60HZ_C01')]
     else:
-        channel, frametype = f'{ifo}:GDS-CALIB_STRAIN_CLEAN_AR', f'{ifo}_HOFT_C00_AR'
-    paths = frames_on_disk(ifo, frametype, start, end)
-    if paths is None:
-        print(f'{frametype} frames for {start}-{end} not on this machine: downloading them')
-        paths = download_frames(ifo, frametype, start, end)
+        sources = [
+            (f'{ifo}:GDS-CALIB_STRAIN_CLEAN_AR', f'{ifo}_HOFT_C00_AR'),
+            (f'{ifo}:GDS-CALIB_STRAIN_CLEAN', f'{ifo}_HOFT_C00'),
+        ]
+    for channel, frametype in sources:
+        paths = frames_on_disk(ifo, frametype, start, end)
+        if paths is not None:
+            return TimeSeries.read(paths, channel, start=start, end=end)
+    channel, frametype = sources[0]
+    print(f'{frametype} frames for {start}-{end} not on this machine: downloading them')
+    paths = download_frames(ifo, frametype, start, end)
     return TimeSeries.read(paths, channel, start=start, end=end)
 
 
