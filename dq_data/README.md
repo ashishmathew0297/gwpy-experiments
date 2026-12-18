@@ -9,3 +9,11 @@ To get the clean data first we need to get the segments where there is no Omicro
 - How to run: With `workflow.uni` and `make_dag.py` we create a DAG to process `get_gaps.py --> statistic_computation.py`. Relevant arguments are `run` and `ifo`. `python make_dag.py O3a O3b O4a O4b` writes one DAG with the full workflow of all four runs: per run, `get_gaps.py` and `get_dq_segments.py` in parallel, then `num_jobs` (200) `statistic_computation.py` jobs, each on one part of the gaps, then `merge_gaps.py`; at most `max_jobs` (50) statistics jobs in the queue at once. `merge_gaps.py` reads every `_v2` job file of the run, so remove the old ones before a new submission. Note that you can only get Omicron information from the actual `ifo` and not CIT. Once your DAG is created, before submission we need to run `htgettoken -a vault.ligo.org -i igwn` to get an scitoken. This token only works for 3h, so otherwise we need computing help if the job is too long.
 
 - Misc: Info about calibration in O4 is [here](https://wiki.ligo.org/LSC/JRPComm/ObsRun4#A_42Calibrated_strain_channels_42)
+
+## V1
+
+Virgo's Omicron triggers are ROOT files at Cascina, which has no HTCondor, so the gaps are made there and the rest
+runs at LLO. At Cascina (igwn env, which has uproot): `python dq_data/get_gaps.py --run O3a --ifo V1 --work_dir <dir>`,
+then `pelican object put` the `cleangaps_O3a_V1.npy` to OSDF staging. At LLO: `pelican object get` it into
+`condor_clean/O3a_V1/`, then `python make_dag.py O3a --ifo V1 --skip-gaps`. The strain: O3 from LLO's
+`V1O3Repro1A` frames, O4 from GWOSC.

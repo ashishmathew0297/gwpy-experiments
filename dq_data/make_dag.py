@@ -3,6 +3,7 @@
     python make_dag.py O3a O3b O4a O4b    # condor_clean/main_O3a-O3b-O4a-O4b_L1.dag
     python make_dag.py O4a                # condor_clean/main_O4a_L1.dag
     python make_dag.py                    # the run of workflow.ini
+    python make_dag.py O3a O3b --ifo V1 --skip-gaps   # V1: the gaps were made at Cascina (README)
 
 The full workflow, per run:
 
@@ -20,7 +21,11 @@ once both are saved, and takes one of num_jobs parts of the run's gaps. All the 
 one category capped at max_jobs (workflow.ini): DAGMan keeps at most that many in the queue at once.
 <run>_MERGE gathers the run's job files into dq_data/pre_clean_segments_<run>_<ifo>_<TAG>.csv, once all its
 statistics jobs succeeded.
+
+With --skip-gaps there is no <run>_GAPS: the gaps file, <work_dir>/<run>_<ifo>/cleangaps_<run>_<ifo>.npy, must
+already be there. For V1, whose Omicron triggers are only at Cascina, it is made there and brought over OSDF.
 """
+import argparse
 import configparser
 import os
 import sys
@@ -35,9 +40,13 @@ cfg.read("workflow.ini")
 # -----------------------
 work_dir = cfg["GLOBAL"]["work_dir"]
 repo_dir = cfg["GLOBAL"]["repo_dir"]
-# the runs can be given on the command line, else workflow.ini's
-runs = sys.argv[1:] if len(sys.argv) > 1 else [cfg["GLOBAL"]["run"].replace("'", "")]
-ifo = cfg["GLOBAL"]["ifo"].replace("'", "")
+parser = argparse.ArgumentParser(description="Write the DAG of the clean-data statistics")
+parser.add_argument("runs", nargs="*", help="runs, e.g. O3a O3b (default: workflow.ini's)")
+parser.add_argument("--ifo", help="detector (default: workflow.ini's)")
+parser.add_argument("--skip-gaps", action="store_true", help="use the gaps files already in place: no GAPS node")
+args = parser.parse_args()
+runs = args.runs or [cfg["GLOBAL"]["run"].replace("'", "")]
+ifo = args.ifo or cfg["GLOBAL"]["ifo"].replace("'", "")
 
 accounting_group = cfg["CONDOR"]["accounting_group"]
 mem = cfg.getint("CONDOR", "request_memory")
@@ -50,6 +59,9 @@ cut.directory_exists(cfg["CONDOR"]["log_dir"])
 
 for run in runs:
     cut.directory_exists(os.path.join(cfg["CONDOR"]["log_dir"], f'{run}_{ifo}'))  # one log folder per run
+    gaps_file = os.path.join(work_dir, f'{run}_{ifo}', f'cleangaps_{run}_{ifo}.npy')
+    if args.skip_gaps and not os.path.exists(gaps_file):
+        sys.exit(f'--skip-gaps: {gaps_file} is missing')
 
 # -----------------------
 # SH AND SUB FILES, shared by every run: the run, the job and the log folder come from each node's VARS
@@ -89,16 +101,20 @@ cut.create_sub(stats_script, cut.sub_args(stats_kwargs) + job_environment, sub_l
 dag_lines = [f"# clean-data statistics of {' '.join(runs)} ({ifo}); made by dq_data/make_dag.py"]
 all_stats_nodes = []
 for run in runs:
-    # one job finds the gaps between the run's Omicron triggers
-    gaps_node = f"{run}_GAPS"
-    dag_lines = cut.job(gaps_node, dag_lines, f"{work_dir}{gaps_name}.sub")
-    dag_lines = cut.vars_(gaps_node, dag_lines, {"PID": "gaps", "work_dir": work_dir, "run": run, "ifo": ifo})
+    # one job finds the gaps between the run's Omicron triggers, unless they are already there
+    parents = []
+    if not args.skip_gaps:
+        gaps_node = f"{run}_GAPS"
+        dag_lines = cut.job(gaps_node, dag_lines, f"{work_dir}{gaps_name}.sub")
+        dag_lines = cut.vars_(gaps_node, dag_lines, {"PID": "gaps", "work_dir": work_dir, "run": run, "ifo": ifo})
+        parents.append(gaps_node)
 
     # one job fetches the run's DQ segments from GWOSC and saves them; the statistics jobs read the file, as
     # hundreds of jobs querying GWOSC at once are refused
     dq_node = f"{run}_GET"
     dag_lines = cut.job(dq_node, dag_lines, f"{work_dir}{dq_name}.sub")
     dag_lines = cut.vars_(dq_node, dag_lines, {"PID": "dq", "work_dir": work_dir, "run": run, "ifo": ifo})
+    parents.append(dq_node)
 
     stats_nodes = []
     for job in range(num_jobs):
@@ -110,14 +126,14 @@ for run in runs:
         dag_lines.append(f"CATEGORY {node} stats")
         stats_nodes.append(node)
     # every statistics job of the run waits for its gaps and its DQ segments: it starts only if both jobs succeeded
-    dag_lines.append(f"PARENT {gaps_node} {dq_node} CHILD {' '.join(stats_nodes)}")
+    dag_lines.append(f"PARENT {' '.join(parents)} CHILD {' '.join(stats_nodes)}")
 
     # one job merges the run's statistics once all of them succeeded
     merge_node = f"{run}_MERGE"
     dag_lines = cut.job(merge_node, dag_lines, f"{work_dir}{merge_name}.sub")
     dag_lines = cut.vars_(merge_node, dag_lines, {"PID": "merge", "work_dir": work_dir, "run": run, "ifo": ifo})
     dag_lines.append(f"PARENT {' '.join(stats_nodes)} CHILD {merge_node}")
-    print(f"{run}: 1 gaps job, 1 DQ job, {num_jobs} statistics jobs and 1 merge job")
+    print(f"{run}: {len(parents) - 1} gaps job, 1 DQ job, {num_jobs} statistics jobs and 1 merge job")
     all_stats_nodes += stats_nodes
 
 # a rolling limit over all runs, so that the DAG does not flood the cluster nor read the frames all at once: DAGMan

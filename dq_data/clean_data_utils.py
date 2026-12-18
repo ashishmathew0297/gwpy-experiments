@@ -15,6 +15,14 @@ from dq_utils import get_DQ_segments
 import argparse
 import h5py
 import time
+import glob
+
+# Virgo's Omicron triggers at Cascina (ROOT files, [IFO]/[CHANNEL]_OMICRON/[GPS / 1e5]/*.root, Omicron wiki): O3's
+# are archived apart from the later ones
+V1_OMICRON_ARCHIVES = {'O3': '/data/archive/detchar/O3/omicron', 'O4': '/data/archive/omicron'}
+O4_START = 1300000000  # any GPS time between O3's end and O4's start
+# the strain channel of LLO's copy of Virgo's reprocessed O3 frames (frame type V1O3Repro1A)
+V1_O3_REPRO_CHANNEL = 'V1:Hrec_hoft_V1O3Repro1A_16384Hz'
 
 # Version of the clean-gap products: v2 = p-values on the strain frames on disk (O3: 60 Hz-subtracted C01; O4: the
 # analysis-ready C00 frames), instead of NDS2, and O4b and O4c added. Files of v2 carry this tag so they never mix with the earlier ones.
@@ -25,7 +33,10 @@ def read_tables(start, end, hoft_channel):
     """
     Reads only the GPS start and end times from multiple HDF5 trigger files.
     Returns a single sorted numpy array of starts and ends.
+    Virgo's triggers are ROOT files at Cascina, which gwtrigfind does not know: read_root_tables reads them.
     """
+    if hoft_channel.startswith('V1:'):
+        return read_root_tables(start, end, hoft_channel)
     file_list = find_trigger_files(hoft_channel, 'omicron', start, end)
     starts_list, ends_list = [], []
 
@@ -43,6 +54,39 @@ def read_tables(start, end, hoft_channel):
     starts, ends = starts[sort_idx], ends[sort_idx]
 
     return starts, ends
+
+def read_root_tables(start, end, hoft_channel):
+    """
+    Read the GPS start and end times of Virgo's Omicron triggers between start and end, from the ROOT files at
+    Cascina, sorted by start time.
+
+    The files are found by name: <archive>/V1/<channel>_OMICRON/<first 5 digits of the GPS time>/
+    V1-<channel>_OMICRON-<gps start>-<duration>.root. uproot (in the igwn environment) reads their 'triggers' tree;
+    it is imported here so that the L1 jobs do not need it.
+    """
+    import uproot
+
+    archive = V1_OMICRON_ARCHIVES['O3' if start < O4_START else 'O4']
+    channel_name = hoft_channel.split(':')[1]
+    folder = os.path.join(archive, 'V1', f'{channel_name}_OMICRON')
+    starts_list, ends_list = [], []
+    for prefix in range(int(start) // 100000, int(end) // 100000 + 1):
+        for path in sorted(glob.glob(os.path.join(folder, str(prefix), '*.root'))):
+            # the name ends in -<gps start>-<duration>.root
+            file_start, file_duration = os.path.basename(path)[:-5].split('-')[-2:]
+            file_start, file_end = int(file_start), int(file_start) + int(file_duration)
+            if file_end <= start or file_start >= end:
+                continue
+            with uproot.open(path) as root_file:
+                triggers = root_file['triggers']
+                starts_list.append(triggers['tstart'].array(library='np'))
+                ends_list.append(triggers['tend'].array(library='np'))
+    if not starts_list:
+        raise FileNotFoundError(f'no Omicron trigger files in {folder} for {start}-{end}')
+    starts, ends = np.concatenate(starts_list), np.concatenate(ends_list)
+    sort_idx = np.argsort(starts)
+    return starts[sort_idx], ends[sort_idx]
+
 
 def find_gaps(starts, ends, lower_bound, upper_bound):
     """
@@ -73,6 +117,8 @@ def omicron_channel(run, ifo):
     """
     Return the strain channel of the production Omicron triggers for a run.
     """
+    if ifo == 'V1':
+        return 'V1:Hrec_hoft_16384Hz'
     if run.startswith('O4'):
         return f'{ifo}:GDS-CALIB_STRAIN_CLEAN'
     return f'{ifo}:GDS-CALIB_STRAIN'
@@ -132,6 +178,8 @@ def read_strain(run, ifo, start, end):
     strain as GDS-CALIB_STRAIN_CLEAN from NDS2. LLO's datafind has no _AR frames for parts of O4a (GPS 1370-1375e6,
     June to August 2023), so there the plain C00 frames, which carry GDS-CALIB_STRAIN_CLEAN, are read instead.
     """
+    if ifo == 'V1':
+        return read_virgo_strain(start, end)
     if run in ('O3a', 'O3b'):
         sources = [(f'{ifo}:DCS-CALIB_STRAIN_CLEAN_SUB60HZ_C01', f'{ifo}_HOFT_CLEAN_SUB60HZ_C01')]
     else:
@@ -147,6 +195,21 @@ def read_strain(run, ifo, start, end):
     print(f'{frametype} frames for {start}-{end} not on this machine: downloading them')
     paths = download_frames(ifo, frametype, start, end)
     return TimeSeries.read(paths, channel, start=start, end=end)
+
+
+def read_virgo_strain(start, end):
+    """
+    Read Virgo's strain between start and end.
+
+    O3: the reprocessed h(t), the only Virgo frames LLO's datafind lists (V1O3Repro1A), if they are on this machine's
+    disk; its channel differs from the online V1:Hrec_hoft_16384Hz of the Omicron triggers, as L1's C01 differs from
+    its online strain. Otherwise, and for O4, from GWOSC (public data, 16384 Hz).
+    """
+    paths = frames_on_disk('V1', 'V1O3Repro1A', start, end)
+    if paths is not None:
+        return TimeSeries.read(paths, V1_O3_REPRO_CHANNEL, start=start, end=end)
+    print(f'V1 frames for {start}-{end} not on this machine: reading them from GWOSC')
+    return TimeSeries.fetch_open_data('V1', start, end, sample_rate=16384, cache=True)
 
 
 def get_segment(run):
