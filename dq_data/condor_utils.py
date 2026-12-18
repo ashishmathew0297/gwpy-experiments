@@ -74,8 +74,9 @@ def create_sub(script_name, sub_arguments, log_directory, accounting_grp, mem, d
     lines = [
         'universe              = vanilla',
         # LLO forbids getenv = true (SUBMIT_ALLOW_GETENV = false) but allows a list of variables: PATH (and the
-        # others) so that the job's python3 is the one of the environment the DAG was submitted from
-        'getenv                = PATH, PYTHONPATH, LD_LIBRARY_PATH, CONDA_PREFIX',
+        # others) so that the job's python3 is the one of the environment the DAG was submitted from, and
+        # GWDATAFIND_SERVER, without which gwdatafind.find_urls cannot tell which server to ask
+        'getenv                = PATH, PYTHONPATH, LD_LIBRARY_PATH, CONDA_PREFIX, GWDATAFIND_SERVER',
         f'request_memory       = {mem}',
         f'request_disk         = {disk}',
         f'executable           = {work_dir}{name}.sh',
