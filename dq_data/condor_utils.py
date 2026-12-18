@@ -156,6 +156,16 @@ def job(node_name, dag_lines, script):
     dag_lines.append(f"JOB {node_name} {script}")
     return dag_lines
 
+def node_name(script_name, count=None):
+    """
+    Return the DAG node name of a script's job: the first 4 letters of the script, uppercase, and the job's count
+    when the script has several jobs (e.g. STAT12), as create_dag_file names them.
+    """
+    base = script_name.split('/')[1][:4].upper()
+    if count is None:
+        return base
+    return f"{base}{count}"
+
 def create_dag_file(script_name, dag_file, items, kwargs, work_dir, j, name, mode) -> None:
     """
     Create (or append to) a DAG file.
@@ -197,14 +207,14 @@ def create_dag_file(script_name, dag_file, items, kwargs, work_dir, j, name, mod
                 # Otherwise assign second key
                 kwargs[list(kwargs.keys())[1]] = item
             # Unique node name (first 4 letters of script, uppercase)
-            node_name = f"{script_name.split('/')[1][:4].upper()}{count}"  # Make each node name unique
-            dag_lines = job(node_name, dag_lines, f"{os.path.join(work_dir, name)}.sub")
-            dag_lines = vars_(node_name, dag_lines, kwargs)
+            node = node_name(script_name, count)  # Make each node name unique
+            dag_lines = job(node, dag_lines, f"{os.path.join(work_dir, name)}.sub")
+            dag_lines = vars_(node, dag_lines, kwargs)
     else:
         # Unique node name (first 4 letters of script, uppercase)
-        node_name = f"{script_name.split('/')[1][:4].upper()}"  # Make each node name unique
-        dag_lines = job(node_name, dag_lines, f"{os.path.join(work_dir, name)}.sub")
-        dag_lines = vars_(node_name, dag_lines, kwargs)
+        node = node_name(script_name)
+        dag_lines = job(node, dag_lines, f"{os.path.join(work_dir, name)}.sub")
+        dag_lines = vars_(node, dag_lines, kwargs)
     
     with open(dag_file, mode) as f:
         f.write('\n'.join(dag_lines)+ '\n')

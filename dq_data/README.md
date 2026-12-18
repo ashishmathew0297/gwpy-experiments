@@ -4,7 +4,7 @@ In this folder we acquire clean and glitch data following CAT2 data quality (see
 
 #### Clean data
 
-To get the clean data first we need to get the segments where there is no Omicron triggers. Afterwards, we compute the p-value for each segment using `glitchfind` code. The workflow to get clean data is `get_gaps.py` and `get_dq_segments.py` (on the submit node: GWOSC refuses hundreds of jobs querying it at once) `--> statistic_computation.py --> merge_gaps.py`. The final product is a `csv` file containing all clean segments with their respetive p-values. Note that if a p-value <= 0.05 the data is not considered clean and cannot be used.
+To get the clean data first we need to get the segments where there is no Omicron triggers. Afterwards, we compute the p-value for each segment using `glitchfind` code. The workflow to get clean data is `get_gaps.py --> get_dq_segments.py --> statistic_computation.py --> merge_gaps.py`; in the DAG, one `get_dq_segments.py` job fetches the run's DQ segments from GWOSC and is the parent of every `statistic_computation.py` job (GWOSC refuses hundreds of jobs querying it at once). The final product is a `csv` file containing all clean segments with their respetive p-values. Note that if a p-value <= 0.05 the data is not considered clean and cannot be used.
 
 - How to run: With `workflow.uni` and `make_dag.py` we create a DAG to process `get_gaps.py --> statistic_computation.py`. Relevant arguments are `run` and `ifo`. Note that you can only get Omicron information from the actual `ifo` and not CIT. Once your DAG is created, before submission we need to run `htgettoken -a vault.ligo.org -i igwn` to get an scitoken. This token only works for 3h, so otherwise we need computing help if the job is too long.
 
