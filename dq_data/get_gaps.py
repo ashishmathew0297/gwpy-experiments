@@ -19,8 +19,12 @@ hoft_channel = utils.omicron_channel(args.run, args.ifo)
 lower_bound, upper_bound = 7, 30
 
 stime = time.time()
-starts, ends = utils.read_tables(start, end, hoft_channel)
-gaps = utils.find_gaps(starts, ends, lower_bound, upper_bound)
+if args.ifo == 'V1':
+    # V1's triggers do not fit in memory all at once: one day at a time, the same gaps
+    gaps = utils.find_gaps_by_day(start, end, hoft_channel, lower_bound, upper_bound)
+else:
+    starts, ends = utils.read_tables(start, end, hoft_channel)
+    gaps = utils.find_gaps(starts, ends, lower_bound, upper_bound)
 
 print(os.path.join(args.work_dir, f'{str(args.run)}_{str(args.ifo)}', f'cleangaps_{str(args.run)}_{str(args.ifo)}.npy'))
 np.save(os.path.join(args.work_dir, f'{str(args.run)}_{str(args.ifo)}', f'cleangaps_{str(args.run)}_{str(args.ifo)}.npy'), gaps)

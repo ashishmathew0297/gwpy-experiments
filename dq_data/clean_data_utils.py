@@ -88,6 +88,40 @@ def read_root_tables(start, end, hoft_channel):
     return starts[sort_idx], ends[sort_idx]
 
 
+def find_gaps_by_day(start, end, hoft_channel, lower_bound, upper_bound):
+    """
+    Return the gaps between consecutive Omicron triggers of a run, as find_gaps on all of them, reading one day at a
+    time.
+
+    For V1, whose ~35 triggers per second take ~0.5 GB a day: the whole run at once does not fit in memory. A day
+    keeps the triggers that start in it (a file can overlap two days), sorted by start time, and the last trigger of
+    the day before is put first, so that a gap across midnight is found: the result is that of find_gaps on the whole
+    run.
+    """
+    day = 86400
+    all_gaps = []
+    previous = None  # (start, end) of the previous day's last trigger
+    for day_start in range(int(start), int(end), day):
+        day_end = min(day_start + day, end)
+        try:
+            starts, ends = read_tables(day_start, day_end, hoft_channel)
+        except FileNotFoundError:
+            continue  # no trigger file that day: no data, no gap
+        inside = (starts >= day_start) & (starts < day_end)
+        starts, ends = starts[inside], ends[inside]
+        if len(starts) == 0:
+            continue
+        if previous is not None:
+            starts = np.concatenate([[previous[0]], starts])
+            ends = np.concatenate([[previous[1]], ends])
+        all_gaps.append(find_gaps(starts, ends, lower_bound, upper_bound))
+        previous = (starts[-1], ends[-1])
+        print(f'{day_start}: {len(all_gaps[-1])} gaps', flush=True)
+    if not all_gaps:
+        return np.empty((0, 2))
+    return np.concatenate(all_gaps)
+
+
 def find_gaps(starts, ends, lower_bound, upper_bound):
     """
     Vectorized gap calculation between consecutive triggers.
