@@ -36,13 +36,14 @@ import os
 import sys
 
 import condor_utils as cut
+from clean_data_utils import TAG
 
 parser = argparse.ArgumentParser(description="Write the DAG of the clean-data statistics")
 parser.add_argument("runs", nargs="*", help="runs, e.g. O3a O3b (default: the config's)")
 parser.add_argument("--ifo", help="detector (default: the config's)")
 parser.add_argument("--skip-gaps", action="store_true", help="use the gaps files already in place: no GAPS node")
 parser.add_argument("--gaps-only", action="store_true", help="only the GAPS nodes (no DQ, statistics or merge)")
-parser.add_argument("--sample", type=int, default=0, help="test a random sample of this many gaps per run (0: all)")
+parser.add_argument("--sample", type=int, help="test a random sample of this many gaps per run (0: all; default: the config's [STATS] sample)")
 parser.add_argument("--config", default="workflow.ini", help="the site's settings (default: workflow.ini, LLO)")
 args = parser.parse_args()
 if args.skip_gaps and args.gaps_only:
@@ -65,6 +66,9 @@ mem = cfg.getint("CONDOR", "request_memory")
 disk = cfg.getint("CONDOR", "request_disk")
 num_jobs = cfg.getint("STATS", "num_jobs")
 max_jobs = cfg.getint("STATS", "max_jobs")
+sample = args.sample
+if sample is None:
+    sample = cfg.getint("STATS", "sample", fallback=0)
 # the IGWN pool site the jobs must run at (CIT, whose nodes see the frames); none on a local pool (LLO, LHO)
 desired_sites = cfg["CONDOR"].get("desired_sites", "")
 
@@ -75,6 +79,7 @@ cut.directory_exists(cfg["CONDOR"]["log_dir"])
 
 for run in runs:
     cut.directory_exists(os.path.join(cfg["CONDOR"]["log_dir"], f'{run}_{ifo}'))  # one log folder per run
+    cut.directory_exists(os.path.join(work_dir, f'{run}_{ifo}'))  # the jobs' initialdir: must exist
     gaps_file = os.path.join(work_dir, f'{run}_{ifo}', f'cleangaps_{run}_{ifo}.npy')
     if args.skip_gaps and not os.path.exists(gaps_file):
         sys.exit(f'--skip-gaps: {gaps_file} is missing')
@@ -86,31 +91,40 @@ sub_log_dir = os.path.join(cfg['CONDOR']['log_dir'], '$(run)_$(ifo)') + '/'
 # the jobs get no environment from the submitting shell (no getenv): gwdatafind needs its server named
 job_environment = f"GWDATAFIND_SERVER={cfg['GLOBAL']['datafind_server']};"
 
-# get_gaps.py, get_dq_segments.py and merge_gaps.py take the same arguments
-gaps_script = cfg['GAPS']['script']
-gaps_kwargs = {"work_dir": "work_dir", "run": "run", "ifo": "ifo"}
-gaps_name = cut.create_sh(gaps_script, repo_dir=repo_dir, arguments=cut.python_args(gaps_kwargs), work_dir=work_dir)
-cut.create_sub(gaps_script, cut.sub_args(gaps_kwargs) + job_environment, sub_log_dir, accounting_group, mem, disk, work_dir, repo_dir,
-               gaps_name, desired_sites)
+# No shared file system (CIT's execute nodes see neither /home nor /scratch): each job gets the code and its inputs
+# (transfer_input_files) and sends back its outputs to its run's folder, <work_dir>/<run>_<ifo>/ (initialdir)
+code_dir = os.path.join(repo_dir, 'dq_data')
+code_files = [os.path.join(code_dir, name) for name in
+              ('clean_data_utils.py', 'condor_utils.py', 'dq_utils.py', 'gwosc_events.csv')]
+run_dir = f"{work_dir}$(run)_$(ifo)"
+# the jobs read and write in their own folder: --work_dir=. (condor_utils.create_sh)
+run_kwargs = {"run": "run", "ifo": "ifo"}
+run_arguments = "--work_dir=. " + cut.python_args(run_kwargs)
 
-dq_script = cfg['DQ']['script']
-dq_kwargs = {"work_dir": "work_dir", "run": "run", "ifo": "ifo"}
-dq_name = cut.create_sh(dq_script, repo_dir=repo_dir, arguments=cut.python_args(dq_kwargs), work_dir=work_dir)
-cut.create_sub(dq_script, cut.sub_args(dq_kwargs) + job_environment, sub_log_dir, accounting_group, mem, disk, work_dir, repo_dir,
-               dq_name, desired_sites)
 
-merge_script = cfg['MERGE']['script']
-merge_name = cut.create_sh(merge_script, repo_dir=repo_dir, arguments=cut.python_args(gaps_kwargs), work_dir=work_dir)
-cut.create_sub(merge_script, cut.sub_args(gaps_kwargs) + job_environment, sub_log_dir, accounting_group, mem, disk, work_dir, repo_dir,
-               merge_name, desired_sites)
+def write_job(script: str, kwargs: dict, arguments: str, inputs: list, outputs: list, remaps: str = '') -> str:
+    """Write the .sh and .sub files of one script's jobs and return their base name."""
+    name = cut.create_sh(script, arguments=arguments, work_dir=work_dir)
+    environment = cut.sub_args(kwargs) + job_environment
+    all_inputs = code_files + [os.path.join(repo_dir, script)] + inputs
+    cut.create_sub(name, environment, sub_log_dir, accounting_group, mem, disk, work_dir, run_dir, all_inputs,
+                   outputs, remaps, desired_sites)
+    return name
 
-stats_script = cfg['STATS']['script']
-stats_kwargs = {"work_dir": "work_dir", "run": "run", "ifo": "ifo", "job": "job", "num_jobs": "num_jobs",
-                "sample": "sample"}
-stats_name = cut.create_sh(stats_script, repo_dir=repo_dir, arguments=cut.python_args(stats_kwargs),
-                           work_dir=work_dir)
-cut.create_sub(stats_script, cut.sub_args(stats_kwargs) + job_environment, sub_log_dir, accounting_group, mem, disk, work_dir,
-               repo_dir, stats_name, desired_sites)
+
+gaps_name = write_job(cfg['GAPS']['script'], run_kwargs, run_arguments, [], ['cleangaps_$(run)_$(ifo).npy'])
+dq_name = write_job(cfg['DQ']['script'], run_kwargs, run_arguments, [], ['dq_segments_$(run)_$(ifo).csv'])
+
+stats_kwargs = {"run": "run", "ifo": "ifo", "job": "job", "num_jobs": "num_jobs", "sample": "sample"}
+stats_name = write_job(cfg['STATS']['script'], stats_kwargs, "--work_dir=. " + cut.python_args(stats_kwargs),
+                       ['cleangaps_$(run)_$(ifo).npy', 'dq_segments_$(run)_$(ifo).csv'],
+                       [f'pre_clean_segments_$(run)_$(ifo)_$(job)_{TAG}.csv'])
+
+# the merge reads the run's statistics files (listed in the node's VARS) and writes the run's table into the repo,
+# which, unlike /scratch, is kept
+merged_file = f'pre_clean_segments_$(run)_$(ifo)_{TAG}.csv'
+merge_name = write_job(cfg['MERGE']['script'], run_kwargs, run_arguments + " --repo_dir=.", ['$(merge_inputs)'],
+                       [merged_file], f'{merged_file} = {os.path.join(code_dir, merged_file)}')
 
 # -----------------------
 # THE DAG
@@ -123,7 +137,7 @@ for run in runs:
     if not args.skip_gaps:
         gaps_node = f"{run}_GAPS"
         dag_lines = cut.job(gaps_node, dag_lines, f"{work_dir}{gaps_name}.sub")
-        dag_lines = cut.vars_(gaps_node, dag_lines, {"PID": "gaps", "work_dir": work_dir, "run": run, "ifo": ifo})
+        dag_lines = cut.vars_(gaps_node, dag_lines, {"PID": "gaps", "run": run, "ifo": ifo})
         parents.append(gaps_node)
     if args.gaps_only:
         print(f"{run}: 1 gaps job")
@@ -133,7 +147,7 @@ for run in runs:
     # hundreds of jobs querying GWOSC at once are refused
     dq_node = f"{run}_GET"
     dag_lines = cut.job(dq_node, dag_lines, f"{work_dir}{dq_name}.sub")
-    dag_lines = cut.vars_(dq_node, dag_lines, {"PID": "dq", "work_dir": work_dir, "run": run, "ifo": ifo})
+    dag_lines = cut.vars_(dq_node, dag_lines, {"PID": "dq", "run": run, "ifo": ifo})
     parents.append(dq_node)
 
     stats_nodes = []
@@ -141,8 +155,7 @@ for run in runs:
         node = f"{run}_STAT{job}"
         dag_lines = cut.job(node, dag_lines, f"{work_dir}{stats_name}.sub")
         # PID names the job's .out and .err files in the run's log folder
-        node_vars = {"PID": job, "job": job, "work_dir": work_dir, "run": run, "ifo": ifo, "num_jobs": num_jobs,
-                     "sample": args.sample}
+        node_vars = {"PID": job, "job": job, "run": run, "ifo": ifo, "num_jobs": num_jobs, "sample": sample}
         dag_lines = cut.vars_(node, dag_lines, node_vars)
         dag_lines.append(f"CATEGORY {node} stats")
         stats_nodes.append(node)
@@ -151,8 +164,10 @@ for run in runs:
 
     # one job merges the run's statistics once all of them succeeded
     merge_node = f"{run}_MERGE"
+    merge_inputs = ", ".join(f"pre_clean_segments_{run}_{ifo}_{job}_{TAG}.csv" for job in range(num_jobs))
     dag_lines = cut.job(merge_node, dag_lines, f"{work_dir}{merge_name}.sub")
-    dag_lines = cut.vars_(merge_node, dag_lines, {"PID": "merge", "work_dir": work_dir, "run": run, "ifo": ifo})
+    dag_lines = cut.vars_(merge_node, dag_lines, {"PID": "merge", "run": run, "ifo": ifo,
+                                                        "merge_inputs": merge_inputs})
     dag_lines.append(f"PARENT {' '.join(stats_nodes)} CHILD {merge_node}")
     print(f"{run}: {len(parents) - 1} gaps job, 1 DQ job, {num_jobs} statistics jobs and 1 merge job")
     all_stats_nodes += stats_nodes

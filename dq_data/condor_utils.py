@@ -7,100 +7,118 @@ def directory_exists(dir_path: str) -> None:
     if not os.path.exists(dir_path):
         os.makedirs(dir_path)  # parents too: /scratch/<user>/dq_work/ at CIT
 
-def create_sh(script_name: str, repo_dir: str, arguments: str, work_dir: str) -> None:
+def create_sh(script_name: str, arguments: str, work_dir: str) -> str:
     """
-    Create a shell (.sh) script that will later be executed by HTCondor.
+    Create the shell (.sh) script HTCondor runs for a python script, and return its base name.
 
-    The script:
-    1. Changes to the repository directory.
-    2. Executes the target Python script with provided arguments.
+    The jobs see no shared file system (CIT's execute nodes see neither /home nor /scratch): the code and the inputs
+    come with the job (transfer_input_files) into its scratch folder, and HTCondor sends back the outputs the submit
+    file names, from the top of that folder. The python scripts read and write <work_dir>/<run>_<ifo>/, so the job
+    uses its own folder as work_dir (arguments carry --work_dir=.), links the inputs into <run>_<ifo>/ and moves the
+    outputs up. run and ifo come from the job's environment (the node's VARS).
 
     Parameters
     ----------
     script_name : str
-        Path to the python script (relative to repo_dir).
-    repo_dir : str
-        Path to the repository directory.
+        Path to the python script (relative to repo_dir), e.g. dq_data/get_gaps.py.
     arguments : str
         Command-line arguments passed to the python script.
     work_dir : str
-        Directory where the generated .sh file will be stored.
+        Directory where the generated .sh file is written.
 
     Returns
     -------
     name : str
-        Base name of the script (used for .sub file naming).
+        Base name of the script (used for the .sub file's name).
     """
     lines = [
         '#!/bin/bash',
         # the job brings no environment (no getenv): it activates the IGWN conda environment itself
         'source /cvmfs/software.igwn.org/conda/etc/profile.d/conda.sh',
         'conda activate igwn',
-        f'cd {repo_dir}',
-        (f'python3 {os.path.join(repo_dir,script_name)} {arguments}')
-
+        'mkdir -p "${run}_${ifo}"',
+        # a pattern that matches nothing stays as the literal text "*.npy": hence the -e test
+        'for input in *.npy *.csv; do',
+        '    if [ -e "$input" ]; then',
+        '        ln -sf "../$input" "${run}_${ifo}/$input"',
+        '    fi',
+        'done',
+        f'python3 {os.path.basename(script_name)} {arguments} || exit $?',
+        # the outputs are the files the script wrote (not the links to the inputs)
+        'for output in "${run}_${ifo}"/*; do',
+        '    if [ ! -L "$output" ]; then',
+        '        mv "$output" .',
+        '    fi',
+        'done',
     ]
-    # Extract base script name (without path or extension)
-    name = script_name.split('/')[1].split('.')[0]
+    name = os.path.splitext(os.path.basename(script_name))[0]
     with open(f"{work_dir}/{name}.sh", 'w') as f:
-        f.write('\n'.join(lines))
-    os.chmod(f"{work_dir}/{name}.sh", 0o755) # Make the script executable
+        f.write('\n'.join(lines) + '\n')
+    os.chmod(f"{work_dir}/{name}.sh", 0o755)  # Make the script executable
     return name
 
-def create_sub(script_name, sub_arguments, log_directory, accounting_grp, mem, disk, work_dir, repo_dir, name,
-               desired_sites='') -> None:
-    """
-    Create an HTCondor submission (.sub) file.
 
-    This file defines how a single job should be executed on the cluster.
+def create_sub(name: str, environment: str, log_directory: str, accounting_grp: str, mem: int, disk: int,
+               work_dir: str, initialdir: str, inputs: list, outputs: list, remaps: str = '',
+               desired_sites: str = '') -> None:
+    """
+    Create the HTCondor submission (.sub) file of a job, with HTCondor's file transfer (no shared file system).
 
     Parameters
     ----------
-    script_name : (str) Name of the original Python script.
-
-    sub_arguments : (str) Environment variable definitions passed via Condor.
-
-    log_directory : (str) Directory where: stdout (.out), stderr (.err), Condor log (.log)files will be written.
-
-    accounting_grp : (str) Condor accounting group. Required on shared clusters for quota and usage tracking.
-
-    mem : (str or int) Requested memory for the job.
-
-    disk : (str or int) Requested disk space for the job.
-       
-    work_dir : (str) Directory where: the executable .sh file lives and the .sub file will be written
-
-    repo_dir : (str) Repository directory.
-
-    name : (str) Base name of the job.
-
-    desired_sites : (str) IGWN pool site the jobs must run at (e.g. LIGO-CIT, whose execute nodes see the frames on
-    /ceph); empty for a local pool (LLO).
+    name : str
+        Base name of the job: <work_dir>/<name>.sh is its executable, <work_dir>/<name>.sub is written.
+    environment : str
+        The job's environment variables, "a=1;b=2;".
+    log_directory : str
+        Directory of the .out and .err files.
+    accounting_grp : str
+        Condor accounting group.
+    mem, disk : int
+        Requested memory and disk (MB).
+    work_dir : str
+        Directory of the .sh and .sub files and of the shared CreateJobs.log.
+    initialdir : str
+        The job's folder on the submit machine (macros allowed, e.g. <work_dir>/$(run)_$(ifo)): relative inputs are
+        read from it and the outputs come back to it.
+    inputs : list of str
+        Files sent to the job: absolute paths (the code) or relative to initialdir.
+    outputs : list of str
+        Files the job writes at the top of its scratch folder; a missing one puts the job on hold.
+    remaps : str
+        transfer_output_remaps, "name = /path/name", for an output that goes elsewhere than initialdir.
+    desired_sites : str
+        IGWN pool site the jobs must run at (e.g. LIGO-CIT, whose execute nodes see the frames on /ceph); empty for a
+        local pool.
     """
-
     lines = [
         'universe              = vanilla',
-        f'request_memory       = {mem}',
-        f'request_disk         = {disk}',
-        f'executable           = {work_dir}{name}.sh',
-        # HTCondor writes the token of service <name> to .condor_creds/<name>.use: scitokens.use here (it was
-        # igwn.use, a file that does not exist); read_strain downloads with it when the frames are not on disk
+        f'request_memory        = {mem}',
+        f'request_disk          = {disk}',
+        f'executable            = {work_dir}{name}.sh',
+        f'initialdir            = {initialdir}',
+        'should_transfer_files = YES',
+        'when_to_transfer_output = ON_EXIT',
+        f'transfer_input_files  = {", ".join(inputs)}',
+        f'transfer_output_files = {", ".join(outputs)}',
+        # HTCondor writes the token of service <name> to .condor_creds/<name>.use: scitokens.use here; read_strain
+        # downloads with it when the frames are not on disk
         'use_oauth_services    = scitokens',
-        (f'environment         = {sub_arguments} BEARER_TOKEN_FILE=$$(CondorScratchDir)/.condor_creds/scitokens.use'),
-        f'output               = {log_directory}{name[:4]}_$(PID).out', # make the out and error files unique
-        f'error                = {log_directory}{name[:4]}_$(PID).err', # following same convention as DAG
-        f'log                   = {log_directory}/CreateJobs.log',
+        # HTCondor's old environment syntax (no quotes, ";" between variables), as it worked at LLO
+        f'environment           = {environment} BEARER_TOKEN_FILE=$$(CondorScratchDir)/.condor_creds/scitokens.use',
+        f'output                = {log_directory}{name[:4]}_$(PID).out',  # unique per node, as named in the DAG
+        f'error                 = {log_directory}{name[:4]}_$(PID).err',
+        f'log                   = {work_dir}CreateJobs.log',
         'notification          = never',
-        'rank                  = memory',
-        f'accounting_group     = {accounting_grp}',
+        f'accounting_group      = {accounting_grp}',
     ]
+    if remaps:
+        lines.append(f'transfer_output_remaps = "{remaps}"')
     if desired_sites:
         lines.append(f'MY.DESIRED_Sites      = "{desired_sites}"')
     lines += ['', 'queue 1']
-    #'should_transfer_files = YES',
-    #   f'transfer_input_files = {os.path.join(work_dir, "condor",name +".sh" )}, {log_directory}',
     with open(f"{work_dir}{name}.sub", 'w') as f:
-        f.write('\n'.join(lines))
+        f.write('\n'.join(lines) + '\n')
 
 
 def vars_(node_name, dag_lines, kwargs):
