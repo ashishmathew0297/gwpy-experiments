@@ -18,6 +18,8 @@ then `pelican object put` the `cleangaps_O3a_V1.npy` to OSDF staging. At CIT: `p
 `/scratch/melissa.lopez/dq_work/O3a_V1/`, then `python make_dag.py O3a --ifo V1 --skip-gaps --sample 100000 --config
 workflow_cit.ini`. The strain is the triggers' own channel, `V1:Hrec_hoft_16384Hz`, from CIT's online frames
 (`V1Online` for O3, `HoftOnline` for O4), as L1's and H1's p-values use their triggers' strain.
+Note: Virgo stores this h(t) as float32, whose spectrum underflows to 0 and makes the whitening NaN; `process_gaps`
+converts it to float64 (before `a17252b`, every V1 gap failed this way).
 
 ## CIT and LHO
 

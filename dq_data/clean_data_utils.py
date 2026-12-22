@@ -388,8 +388,10 @@ def process_gaps(ifo, run, gaps, scratch=2, plot=True):
             p_value_str = float(re.search(r"\d+\.\d+", p_value_str).group())
             print(p_value_str, 'p_value')
         except (ValueError, RuntimeError) as e:
+            # a failed whitening, Q-transform or fit says nothing about the data: NaN, as a failed read (p = 0 would
+            # mark the gap glitchy, which hid V1's float32 problem as "every gap glitchy")
             print(f"Error encountered: {e}")
-            p_value_str = 0
+            p_value_str = np.nan
             
         p_values.append(p_value_str)
 
