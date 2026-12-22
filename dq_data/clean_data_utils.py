@@ -21,6 +21,10 @@ import glob
 # are archived apart from the later ones
 V1_OMICRON_ARCHIVES = {'O3': '/data/archive/detchar/O3/omicron', 'O4': '/data/archive/omicron'}
 O4_START = 1300000000  # any GPS time between O3's end and O4's start
+# Virgo's online strain, the channel of its Omicron triggers, in CIT's copies of the online frames: V1Online (O3)
+# and HoftOnline (O4)
+V1_ONLINE_CHANNEL = 'V1:Hrec_hoft_16384Hz'
+V1_ONLINE_FRAMETYPES = ['V1Online', 'HoftOnline']
 # the strain channel of LLO's copy of Virgo's reprocessed O3 frames (frame type V1O3Repro1A)
 V1_O3_REPRO_CHANNEL = 'V1:Hrec_hoft_V1O3Repro1A_16384Hz'
 
@@ -233,17 +237,20 @@ def read_strain(run, ifo, start, end):
 
 def read_virgo_strain(start, end):
     """
-    Read Virgo's strain between start and end.
+    Read Virgo's strain between start and end from the frames on this machine's disk.
 
-    O3: the reprocessed h(t), the only Virgo frames LLO's datafind lists (V1O3Repro1A), if they are on this machine's
-    disk; its channel differs from the online V1:Hrec_hoft_16384Hz of the Omicron triggers, as L1's C01 differs from
-    its online strain. Otherwise, and for O4, from GWOSC (public data, 16384 Hz).
+    First the online frames CIT holds (V1Online for O3, HoftOnline for O4), whose V1:Hrec_hoft_16384Hz is the channel
+    the Omicron triggers were made on; else LLO's reprocessed O3 frames (V1O3Repro1A, a different channel, as L1's C01
+    differs from its online strain). No download: a gap without frames raises, and its p-value is NaN.
     """
+    for frametype in V1_ONLINE_FRAMETYPES:
+        paths = frames_on_disk('V1', frametype, start, end)
+        if paths is not None:
+            return TimeSeries.read(paths, V1_ONLINE_CHANNEL, start=start, end=end)
     paths = frames_on_disk('V1', 'V1O3Repro1A', start, end)
     if paths is not None:
         return TimeSeries.read(paths, V1_O3_REPRO_CHANNEL, start=start, end=end)
-    print(f'V1 frames for {start}-{end} not on this machine: reading them from GWOSC')
-    return TimeSeries.fetch_open_data('V1', start, end, sample_rate=16384, cache=True)
+    raise ValueError(f'no V1 frames for {start}-{end} on this machine')
 
 
 def get_segment(run):

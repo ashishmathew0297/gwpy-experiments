@@ -17,3 +17,11 @@ runs at LLO. At Cascina (igwn env, which has uproot): `python dq_data/get_gaps.p
 then `pelican object put` the `cleangaps_O3a_V1.npy` to OSDF staging. At LLO: `pelican object get` it into
 `condor_clean/O3a_V1/`, then `python make_dag.py O3a --ifo V1 --skip-gaps`. The strain: O3 from LLO's
 `V1O3Repro1A` frames, O4 from GWOSC.
+
+## CIT and LHO
+
+The statistics of every detector can run at CIT, whose execute nodes see all the frames on `/ceph/mirror` (L1's
+O4a included, and Virgo's online frames): `make_dag.py ... --config workflow_cit.ini` keeps the jobs at CIT
+(`MY.DESIRED_Sites = "LIGO-CIT"`) and writes to `/scratch/melissa.lopez/dq_work/` (purged after 30 days). The gaps
+are made where the triggers are (`--gaps-only --config workflow_lho.ini` at LHO, LLO's DAG, Cascina for V1) and
+brought to CIT over OSDF. `--sample N` tests a fixed random sample of N gaps per run (V1 has ~2 million).

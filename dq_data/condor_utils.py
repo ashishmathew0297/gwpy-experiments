@@ -5,7 +5,7 @@ import os
 def directory_exists(dir_path: str) -> None:
     """Creates directory if it doesn't exist."""
     if not os.path.exists(dir_path):
-        os.mkdir(dir_path)
+        os.makedirs(dir_path)  # parents too: /scratch/<user>/dq_work/ at CIT
 
 def create_sh(script_name: str, repo_dir: str, arguments: str, work_dir: str) -> None:
     """
@@ -47,7 +47,8 @@ def create_sh(script_name: str, repo_dir: str, arguments: str, work_dir: str) ->
     os.chmod(f"{work_dir}/{name}.sh", 0o755) # Make the script executable
     return name
 
-def create_sub(script_name, sub_arguments, log_directory, accounting_grp, mem, disk, work_dir, repo_dir, name) -> None:
+def create_sub(script_name, sub_arguments, log_directory, accounting_grp, mem, disk, work_dir, repo_dir, name,
+               desired_sites='') -> None:
     """
     Create an HTCondor submission (.sub) file.
 
@@ -72,6 +73,9 @@ def create_sub(script_name, sub_arguments, log_directory, accounting_grp, mem, d
     repo_dir : (str) Repository directory.
 
     name : (str) Base name of the job.
+
+    desired_sites : (str) IGWN pool site the jobs must run at (e.g. LIGO-CIT, whose execute nodes see the frames on
+    /ceph); empty for a local pool (LLO).
     """
 
     lines = [
@@ -89,9 +93,10 @@ def create_sub(script_name, sub_arguments, log_directory, accounting_grp, mem, d
         'notification          = never',
         'rank                  = memory',
         f'accounting_group     = {accounting_grp}',
-        '',
-        'queue 1'
     ]
+    if desired_sites:
+        lines.append(f'MY.DESIRED_Sites      = "{desired_sites}"')
+    lines += ['', 'queue 1']
     #'should_transfer_files = YES',
     #   f'transfer_input_files = {os.path.join(work_dir, "condor",name +".sh" )}, {log_directory}',
     with open(f"{work_dir}{name}.sub", 'w') as f:
