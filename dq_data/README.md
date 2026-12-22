@@ -13,10 +13,11 @@ To get the clean data first we need to get the segments where there is no Omicro
 ## V1
 
 Virgo's Omicron triggers are ROOT files at Cascina, which has no HTCondor, so the gaps are made there and the rest
-runs at LLO. At Cascina (igwn env, which has uproot): `python dq_data/get_gaps.py --run O3a --ifo V1 --work_dir <dir>`,
-then `pelican object put` the `cleangaps_O3a_V1.npy` to OSDF staging. At LLO: `pelican object get` it into
-`condor_clean/O3a_V1/`, then `python make_dag.py O3a --ifo V1 --skip-gaps`. The strain: O3 from LLO's
-`V1O3Repro1A` frames, O4 from GWOSC.
+runs at CIT. At Cascina (igwn env, which has uproot): `python dq_data/get_gaps.py --run O3a --ifo V1 --work_dir <dir>`,
+then `pelican object put` the `cleangaps_O3a_V1.npy` to OSDF staging. At CIT: `pelican object get` it into
+`/scratch/melissa.lopez/dq_work/O3a_V1/`, then `python make_dag.py O3a --ifo V1 --skip-gaps --sample 100000 --config
+workflow_cit.ini`. The strain is the triggers' own channel, `V1:Hrec_hoft_16384Hz`, from CIT's online frames
+(`V1Online` for O3, `HoftOnline` for O4), as L1's and H1's p-values use their triggers' strain.
 
 ## CIT and LHO
 
