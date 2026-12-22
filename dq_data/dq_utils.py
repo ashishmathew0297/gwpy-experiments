@@ -33,44 +33,28 @@ def getEventList(file, start, end, margin=300):
             events.append(event)
     return events
 
-GRACEDB_SUPEREVENTS = 'https://gracedb.ligo.org/api/superevents/'
+GWOSC_EVENT_VERSIONS = 'https://gwosc.org/api/v2/event-versions'
+# GWOSC's event list (every catalogue, IAS-O3a included), saved once by get_gwosc_events.py; it travels with the jobs
+GWOSC_EVENTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gwosc_events.csv')
 
 
-GRACEDB_ALERTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gracedb_alerts.csv')
-
-
-def fetch_gracedb_alerts(start: float, end: float) -> pd.DataFrame:
+def fetch_gwosc_events() -> pd.DataFrame:
     """
-    Return GraceDB's production superevents between start and end whose public alert was sent and not retracted
-    (label GCN_PRELIM_SENT, not ADVNO), as columns superevent_id and t_0.
+    Return every event version GWOSC lists (all catalogues), as columns name, gps and catalog.
 
-    GraceDB's public API needs no login; it returns at most `count` superevents per page, and the next page's URL.
-    Called once, by get_gracedb_alerts.py, which saves the list: the jobs only read the file.
+    GWOSC's API returns 20 versions per page and the next page's URL. Called once, by get_gwosc_events.py, which saves
+    the list: the jobs only read the file.
     """
-    query = f'gpstime: {start} .. {end} Production'
-    url = GRACEDB_SUPEREVENTS
-    params = {'query': query, 'count': 1000}
-    alerts = []
+    url = GWOSC_EVENT_VERSIONS
+    events = []
     while url:
-        response = requests.get(url, params=params, timeout=60)
+        response = requests.get(url, timeout=60)
         response.raise_for_status()
         page = response.json()
-        for superevent in page['superevents']:
-            labels = superevent['labels']
-            if 'GCN_PRELIM_SENT' in labels and 'ADVNO' not in labels:
-                alerts.append((superevent['superevent_id'], superevent['t_0']))
-        url = page['links'].get('next')
-        params = None  # the next page's URL carries the query
-    return pd.DataFrame(alerts, columns=['superevent_id', 't_0']).sort_values('t_0')
-
-
-def gracedb_alert_times(start: float, end: float) -> list:
-    """
-    Return the times (t_0) of the saved GraceDB alerts (gracedb_alerts.csv, next to this file) between start and end.
-    """
-    alerts = pd.read_csv(GRACEDB_ALERTS_FILE)
-    inside = (alerts['t_0'] > start) & (alerts['t_0'] < end)
-    return list(alerts['t_0'][inside])
+        for version in page['results']:
+            events.append((version['name'], version['gps'], version['catalog']))
+        url = page['next']
+    return pd.DataFrame(events, columns=['name', 'gps', 'catalog']).sort_values('gps')
 
 
 def getSegments(all_dqf, events):
@@ -104,12 +88,11 @@ def getSegments(all_dqf, events):
 def get_DQ_segments(ifo, start, end, run):
     flags = [f'{ifo}_DATA', f'{ifo}_CBC_CAT1', f'{ifo}_CBC_CAT2']
 
-    eventlist = getEventList('/home/melissa.lopez/gwpy-experiments/dq_data/event-versions.csv', start, end) # O1, O2, O3, O4
-    # the catalogues (event-versions.csv) do not list O4b's candidates yet: add GraceDB's public alerts, every run
-    eventlist = eventlist + gracedb_alert_times(start, end)
-    print(f'{len(eventlist)} events (catalogues and GraceDB alerts) cut, {start}-{end}')
+    # every catalogue GWOSC lists, O4 included (event-versions.csv, saved earlier, stops before O4b's catalogue)
+    eventlist = getEventList(GWOSC_EVENTS_FILE, start, end)
+    print(f'{len(eventlist)} GWOSC event versions cut, {start}-{end}')
     # create a DQF for all confident events and a 4 minute region around them
-    # coalesce before ~: event-versions.csv lists events unsorted and some twice, so their windows overlap, and gwpy 4
+    # coalesce before ~: GWOSC lists events unsorted and some several times, so their windows overlap, and gwpy 4
     # complements an uncoalesced list wrongly (O4a: 718 days of "no event" in a 246-day run)
     event_dqf = ~DataQualityFlag(name='GW Events',
                              known=[(start, end)],
