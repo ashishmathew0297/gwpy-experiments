@@ -26,3 +26,7 @@ O4a included, and Virgo's online frames): `make_dag.py ... --config workflow_cit
 (`MY.DESIRED_Sites = "LIGO-CIT"`) and writes to `/scratch/melissa.lopez/dq_work/` (purged after 30 days). The gaps
 are made where the triggers are (`--gaps-only --config workflow_lho.ini` at LHO, LLO's DAG, Cascina for V1) and
 brought to CIT over OSDF. `--sample N` tests a fixed random sample of N gaps per run (V1 has ~2 million).
+
+Since v3 (`TAG` in `clean_data_utils.py`) every detector's p-values are on the strain its Omicron triggers were made
+on: O3 L1/H1 from the online `GDS-CALIB_STRAIN` (`*_HOFT_C00`), O4 from `GDS-CALIB_STRAIN_CLEAN`, V1 from
+`V1:Hrec_hoft_16384Hz`. v2 read O3 from the 60 Hz-subtracted C01.

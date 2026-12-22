@@ -27,8 +27,10 @@ V1_ONLINE_CHANNEL = 'V1:Hrec_hoft_16384Hz'
 V1_ONLINE_FRAMETYPES = ['V1Online', 'HoftOnline']
 
 # Version of the clean-gap products: v2 = p-values on the strain frames on disk (O3: 60 Hz-subtracted C01; O4: the
-# analysis-ready C00 frames), instead of NDS2, and O4b and O4c added. Files of v2 carry this tag so they never mix with the earlier ones.
-TAG = 'v2'
+# analysis-ready C00 frames), instead of NDS2, and O4b and O4c added. v3 = every detector's p-values on the strain its
+# Omicron triggers were made on (O3: the online GDS-CALIB_STRAIN of the C00 frames, not C01; V1 added), run at CIT.
+# Files carry this tag so they never mix with the earlier ones.
+TAG = 'v3'
 
 
 def read_tables(start, end, hoft_channel):
@@ -209,15 +211,15 @@ def read_strain(run, ifo, start, end):
 
     First from disk (/ceph at the sites); if this machine does not see the frames (LLO's execute nodes do not see
     O3's), they are downloaded over HTTPS with the job's SciToken.
-    O3: the 60 Hz-subtracted C01 frames (NDS2 does not serve that channel, and these frames store the time unit,
-    unlike the plain C01 ones). O4: the analysis-ready (_AR) frames, whose channels end in _AR; the same cleaned
-    strain as GDS-CALIB_STRAIN_CLEAN from NDS2. LLO's datafind has no _AR frames for parts of O4a (GPS 1370-1375e6,
+    Each detector's p-values are on the strain its Omicron triggers were made on (omicron_channel). O3: the online
+    GDS-CALIB_STRAIN of the C00 frames (v2 read the 60 Hz-subtracted C01, a later recalibration). O4: the
+    analysis-ready (_AR) frames, whose channels end in _AR; the same cleaned strain as GDS-CALIB_STRAIN_CLEAN. LLO's datafind has no _AR frames for parts of O4a (GPS 1370-1375e6,
     June to August 2023), so there the plain C00 frames, which carry GDS-CALIB_STRAIN_CLEAN, are read instead.
     """
     if ifo == 'V1':
         return read_virgo_strain(start, end)
     if run in ('O3a', 'O3b'):
-        sources = [(f'{ifo}:DCS-CALIB_STRAIN_CLEAN_SUB60HZ_C01', f'{ifo}_HOFT_CLEAN_SUB60HZ_C01')]
+        sources = [(f'{ifo}:GDS-CALIB_STRAIN', f'{ifo}_HOFT_C00')]
     else:
         sources = [
             (f'{ifo}:GDS-CALIB_STRAIN_CLEAN_AR', f'{ifo}_HOFT_C00_AR'),
