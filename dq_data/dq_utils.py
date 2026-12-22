@@ -1,3 +1,5 @@
+import os
+
 import numpy as np
 import pandas as pd
 import requests
@@ -34,17 +36,21 @@ def getEventList(file, start, end, margin=300):
 GRACEDB_SUPEREVENTS = 'https://gracedb.ligo.org/api/superevents/'
 
 
-def gracedb_alert_times(start: float, end: float) -> list:
+GRACEDB_ALERTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gracedb_alerts.csv')
+
+
+def fetch_gracedb_alerts(start: float, end: float) -> pd.DataFrame:
     """
-    Return the times (t_0) of GraceDB's production superevents between start and end whose public alert was sent
-    and not retracted (label GCN_PRELIM_SENT, not ADVNO): the candidates the catalogues do not list yet (O4b's).
+    Return GraceDB's production superevents between start and end whose public alert was sent and not retracted
+    (label GCN_PRELIM_SENT, not ADVNO), as columns superevent_id and t_0.
 
     GraceDB's public API needs no login; it returns at most `count` superevents per page, and the next page's URL.
+    Called once, by get_gracedb_alerts.py, which saves the list: the jobs only read the file.
     """
     query = f'gpstime: {start} .. {end} Production'
     url = GRACEDB_SUPEREVENTS
     params = {'query': query, 'count': 1000}
-    times = []
+    alerts = []
     while url:
         response = requests.get(url, params=params, timeout=60)
         response.raise_for_status()
@@ -52,10 +58,19 @@ def gracedb_alert_times(start: float, end: float) -> list:
         for superevent in page['superevents']:
             labels = superevent['labels']
             if 'GCN_PRELIM_SENT' in labels and 'ADVNO' not in labels:
-                times.append(superevent['t_0'])
+                alerts.append((superevent['superevent_id'], superevent['t_0']))
         url = page['links'].get('next')
         params = None  # the next page's URL carries the query
-    return times
+    return pd.DataFrame(alerts, columns=['superevent_id', 't_0']).sort_values('t_0')
+
+
+def gracedb_alert_times(start: float, end: float) -> list:
+    """
+    Return the times (t_0) of the saved GraceDB alerts (gracedb_alerts.csv, next to this file) between start and end.
+    """
+    alerts = pd.read_csv(GRACEDB_ALERTS_FILE)
+    inside = (alerts['t_0'] > start) & (alerts['t_0'] < end)
+    return list(alerts['t_0'][inside])
 
 
 def getSegments(all_dqf, events):
