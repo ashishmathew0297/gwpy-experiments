@@ -25,8 +25,6 @@ O4_START = 1300000000  # any GPS time between O3's end and O4's start
 # and HoftOnline (O4)
 V1_ONLINE_CHANNEL = 'V1:Hrec_hoft_16384Hz'
 V1_ONLINE_FRAMETYPES = ['V1Online', 'HoftOnline']
-# the strain channel of LLO's copy of Virgo's reprocessed O3 frames (frame type V1O3Repro1A)
-V1_O3_REPRO_CHANNEL = 'V1:Hrec_hoft_V1O3Repro1A_16384Hz'
 
 # Version of the clean-gap products: v2 = p-values on the strain frames on disk (O3: 60 Hz-subtracted C01; O4: the
 # analysis-ready C00 frames), instead of NDS2, and O4b and O4c added. Files of v2 carry this tag so they never mix with the earlier ones.
@@ -239,17 +237,15 @@ def read_virgo_strain(start, end):
     """
     Read Virgo's strain between start and end from the frames on this machine's disk.
 
-    First the online frames CIT holds (V1Online for O3, HoftOnline for O4), whose V1:Hrec_hoft_16384Hz is the channel
-    the Omicron triggers were made on; else LLO's reprocessed O3 frames (V1O3Repro1A, a different channel, as L1's C01
-    differs from its online strain). No download: a gap without frames raises, and its p-value is NaN.
+    Only the online frames CIT holds (V1Online for O3, HoftOnline for O4), whose V1:Hrec_hoft_16384Hz is the channel
+    the Omicron triggers were made on, as for L1 and H1 the p-values are on the strain of their triggers. Not the
+    reprocessed O3 frames (V1O3Repro1A): recalibrated, they can differ from what Omicron saw. No download: a gap
+    without frames raises, and its p-value is NaN.
     """
     for frametype in V1_ONLINE_FRAMETYPES:
         paths = frames_on_disk('V1', frametype, start, end)
         if paths is not None:
             return TimeSeries.read(paths, V1_ONLINE_CHANNEL, start=start, end=end)
-    paths = frames_on_disk('V1', 'V1O3Repro1A', start, end)
-    if paths is not None:
-        return TimeSeries.read(paths, V1_O3_REPRO_CHANNEL, start=start, end=end)
     raise ValueError(f'no V1 frames for {start}-{end} on this machine')
 
 
