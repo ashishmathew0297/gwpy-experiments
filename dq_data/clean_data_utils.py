@@ -365,8 +365,9 @@ def process_gaps(ifo, run, gaps, scratch=2, plot=True):
             p_values.append(np.nan)
             continue
         # Virgo stores h(t) as float32: its spectrum (~1e-42 /Hz) underflows to 0 in single precision, and whitening
-        # divides by it (NaN everywhere). In float64 it does not; LIGO's strain is converted at no cost.
-        data = data.astype('float64')
+        # divides by it (NaN everywhere). In float64 it does not underflow.
+        if data.dtype == np.float32:
+            data = data.astype('float64')
 
         # Whiten data
         try:
